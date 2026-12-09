@@ -782,6 +782,14 @@ class Renderer:
         if opacity <= 0.0005:
             return
         matte_layer = getattr(layer, "track_matte_layer", None) if getattr(layer, "has_track_matte", False) else None
+        # IS_MATTE layers are rendered as visual backgrounds in their natural z-position.
+        # For ShapeLayers with an IS_MATTE track matte, skip the clip: the z-ordered IS_MATTE
+        # panel already covers the unwanted portions naturally. AVLayer/precomp content retains
+        # its IS_MATTE clipping for correct panel containment.
+        if (matte_layer is not None
+                and getattr(matte_layer, "is_track_matte", False)
+                and type(layer).__name__ == "ShapeLayer"):
+            matte_layer = None
         blend_name = getattr(getattr(layer, "blending_mode", None), "name", "NORMAL")
         if blend_name in ("STENCIL_LUMA", "SILHOUETTE_LUMA"):
             self.warn(f"Blend-Modus {blend_name} angenähert")
