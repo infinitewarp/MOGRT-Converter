@@ -571,7 +571,9 @@ class Renderer:
                     img = fx.rasterize_pdf(local, item.width, item.height, oversample=4)
                 elif suf in (".eps", ".ps"):
                     img = fx.rasterize_eps(local, item.width, item.height, oversample=4)
-                elif suf in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp", ".psd"):
+                elif suf == ".psd":
+                    img = fx.rasterize_psd(local, item.name)
+                elif suf in (".png", ".jpg", ".jpeg", ".tif", ".tiff", ".bmp", ".gif", ".webp"):
                     from PIL import Image as PILImage
 
                     pil = PILImage.open(local).convert("RGBA")

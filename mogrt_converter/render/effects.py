@@ -323,6 +323,55 @@ GENERATORS = {
 }
 
 
+def rasterize_psd(path: Path, item_name: str) -> skia.Image | None:
+    """Rasterize a PSD file, extracting a specific layer when item_name is 'LayerPath/file.psd'."""
+    from PIL import Image as PILImage
+
+    # item_name from AE: "LayerName/filename.psd" or just "filename.psd"
+    # Strip the filename to get the layer path (may include group segments: "Group/Layer/file.psd")
+    fname = path.name
+    if item_name.endswith(fname) and len(item_name) > len(fname):
+        layer_path = item_name[: -(len(fname) + 1)].split("/")
+    else:
+        layer_path = []
+
+    if layer_path:
+        try:
+            from psd_tools import PSDImage
+
+            psd = PSDImage.open(path)
+            target_name = layer_path[-1]
+
+            def _find_recursive(container, name):
+                for layer in container:
+                    if layer.name == name:
+                        return layer
+                    try:
+                        found = _find_recursive(layer, name)
+                        if found is not None:
+                            return found
+                    except TypeError:
+                        pass
+                return None
+
+            layer = _find_recursive(psd, target_name)
+            if layer is not None:
+                pil = layer.topil()
+                if pil is not None:
+                    return skia.Image.fromarray(
+                        np.ascontiguousarray(np.asarray(pil.convert("RGBA"))),
+                        colorType=skia.ColorType.kRGBA_8888_ColorType,
+                        alphaType=skia.AlphaType.kUnpremul_AlphaType,
+                    )
+        except ImportError:
+            pass  # fall through to PIL composite below
+
+    pil = PILImage.open(path).convert("RGBA")
+    arr = np.asarray(pil)
+    return skia.Image.fromarray(np.ascontiguousarray(arr), colorType=skia.ColorType.kRGBA_8888_ColorType,
+                                alphaType=skia.AlphaType.kUnpremul_AlphaType)
+
+
 def rasterize_pdf(path: Path, width: float, height: float, oversample: float = 4) -> skia.Image | None:
     """Rasterize an AI/PDF page at the footage size (times oversample)."""
     import pypdfium2 as pdfium
