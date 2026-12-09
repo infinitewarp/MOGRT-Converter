@@ -39,7 +39,7 @@ def _rewrite(node: Any, src: str) -> str:
     start, end = node.range
     out = []
     pos = start
-    for child in sorted(_children(node), key=lambda c: c.range[0]):
+    for child in sorted((c for c in _children(node) if c.range is not None), key=lambda c: c.range[0]):
         cs, ce = child.range
         if cs < pos:
             continue
