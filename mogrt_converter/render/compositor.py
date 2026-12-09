@@ -51,6 +51,10 @@ _BLEND = {
     "ALPHA_ADD": skia.BlendMode.kPlus,
     "LIGHTER_COLOR": skia.BlendMode.kLighten,
     "DARKER_COLOR": skia.BlendMode.kDarken,
+    # PIN_LIGHT: no exact Skia equivalent; Hard Light is a reasonable approximation
+    "PIN_LIGHT": skia.BlendMode.kHardLight,
+    "LINEAR_LIGHT": skia.BlendMode.kHardLight,
+    "VIVID_LIGHT": skia.BlendMode.kHardLight,
     # dissolve: drawn normally after the alpha is dithered (see _dissolve)
     "DISSOLVE": skia.BlendMode.kSrcOver,
     "DANCING_DISSOLVE": skia.BlendMode.kSrcOver,

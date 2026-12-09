@@ -302,6 +302,42 @@ def apply(ctx: EffectContext, effect: Any, img: skia.Image) -> skia.Image:
             arr[..., ch] = arr[..., ch] + (tinted - arr[..., ch]) * amount
         out = (np.clip(arr, 0, 1) * 255).astype(np.uint8)
         return skia.Image.fromarray(out, colorType=skia.ColorType.kRGBA_8888_ColorType, alphaType=skia.AlphaType.kUnpremul_AlphaType)
+    if mn == "ADBE Radial Blur":
+        amount = float(p.get("0001", 0.0))
+        center = p.get("0002", None)
+        blur_type = int(p.get("0003", 2))  # 1=Spin, 2=Zoom
+        if amount <= 0:
+            return img
+        w, h = img.width(), img.height()
+        b = ctx.bounds
+        if center is not None:
+            cx = (float(center[0]) - b.left()) * res
+            cy = (float(center[1]) - b.top()) * res
+        else:
+            cx, cy = w / 2.0, h / 2.0
+        samples = max(8, min(24, int(amount / 2)))
+        out_s = skia.Surface.MakeRasterN32Premul(w, h)
+        out_c = out_s.getCanvas()
+        alpha = 1.0 / samples
+        paint = skia.Paint(Alphaf=alpha, BlendMode=skia.BlendMode.kPlus)
+        out_c.clear(skia.ColorTRANSPARENT)
+        for i in range(samples):
+            t_i = (i + 0.5) / samples
+            m = skia.Matrix()
+            m.setTranslate(cx, cy)
+            if blur_type == 1:  # Spin
+                angle = math.radians(amount * (t_i - 0.5))
+                m.preRotate(math.degrees(angle))
+            else:  # Zoom
+                scale = 1.0 + (amount / 100.0) * (t_i - 0.5) * 0.5
+                scale = max(0.01, scale)
+                m.preScale(scale, scale)
+            m.preTranslate(-cx, -cy)
+            out_c.save()
+            out_c.concat(m)
+            out_c.drawImage(img, 0, 0, skia.SamplingOptions(skia.FilterMode.kLinear), paint)
+            out_c.restore()
+        return out_s.makeImageSnapshot()
     if mn not in _warned:
         _warned.add(mn)
         import sys
