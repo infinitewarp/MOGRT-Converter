@@ -412,8 +412,9 @@ class Evaluator:
         if key in self._cache:
             return self._cache[key]
         v = self.raw(prop, t)
+        ov_type = self.overrides[id(prop)][0] if id(prop) in self.overrides else None
         if (
-            id(prop) not in self.overrides
+            (id(prop) not in self.overrides or ov_type == "text")
             and getattr(prop, "expression_enabled", False)
             and prop.expression
             and id(prop) not in self._failed
