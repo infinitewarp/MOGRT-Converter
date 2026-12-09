@@ -786,9 +786,14 @@ class Renderer:
         # For ShapeLayers with an IS_MATTE track matte, skip the clip: the z-ordered IS_MATTE
         # panel already covers the unwanted portions naturally. AVLayer/precomp content retains
         # its IS_MATTE clipping for correct panel containment.
+        # Also skip for any layer when the IS_MATTE matte is itself a chain member
+        # (has_track_matte=True): these bidirectional chain links (e.g. text/logo grouping via
+        # null anchors) form visual groups where the z-ordered rendering handles compositing.
+        # Standalone IS_MATTE panels (has_track_matte=False) still clip their content layers.
         if (matte_layer is not None
                 and getattr(matte_layer, "is_track_matte", False)
-                and type(layer).__name__ == "ShapeLayer"):
+                and (type(layer).__name__ == "ShapeLayer"
+                     or getattr(matte_layer, "has_track_matte", False))):
             matte_layer = None
         blend_name = getattr(getattr(layer, "blending_mode", None), "name", "NORMAL")
         if blend_name in ("STENCIL_LUMA", "SILHOUETTE_LUMA"):
