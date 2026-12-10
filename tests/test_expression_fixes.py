@@ -401,3 +401,218 @@ class TestTextDocumentValue:
         result = ev._from_js(None, res_dict, tv)
         assert isinstance(result, TextValue)
         assert result.text == "Modified"
+
+
+# ---------------------------------------------------------------------------
+# Test: virtual EG control layer for thisComp.layer("Choose Style") pattern
+# ---------------------------------------------------------------------------
+
+def _make_dropdown_prop(value=8.0):
+    """Return a mock Dropdown Menu Control parameter property."""
+    prop = MagicMock()
+    prop.name = "Menu"
+    prop.match_name = "Pseudo/@@fake-0001"
+    prop.value = value
+    prop.keyframes = []
+    prop.value_at_time = MagicMock(return_value=value)
+    prop.expression = None
+    prop.expression_enabled = False
+    prop.parent_property = None
+    return prop
+
+
+def _make_mogrt_with_eg_control(control_name="Choose Style", dropdown_value=8.0):
+    """Build a minimal mogrt with a media-type EG control wired to a dropdown layer property."""
+    from mogrt_converter.mogrt import Control
+
+    dropdown_prop = _make_dropdown_prop(dropdown_value)
+
+    # Build the AE controller mock (what mogrt.controllers() returns)
+    controller = MagicMock()
+    ctrl_uuid = "test-uuid-choose-style"
+    controller.source_layer_id = "layer-401"
+    controller.source_comp_id = "comp-1"
+    controller.source_property_path = []  # resolved directly via side-effect
+
+    # Comp with no real "Choose Style" layer
+    comp = MagicMock()
+    comp.id = "comp-1"
+    comp.layers = []
+    comp.frame_rate = 25.0
+    comp.width = 1920
+    comp.height = 1080
+    comp.duration = 10.0
+    comp.motion_graphics_controllers = []
+
+    mogrt = MagicMock()
+    mogrt.controls = [
+        Control(
+            id=ctrl_uuid,
+            type="media",
+            name=control_name,
+            default=int(dropdown_value),
+            options=["A", "B", "C", "D", "E", "F", "G", "H"],
+        )
+    ]
+    mogrt.project.compositions = [comp]
+    mogrt.main_comp = comp
+    mogrt.controllers = MagicMock(return_value={ctrl_uuid: controller})
+
+    return mogrt, controller, dropdown_prop, comp
+
+
+class TestVirtualEGLayer:
+    """Virtual layer synthesis for EG controls accessed by thisComp.layer(name)."""
+
+    def _build_ev_with_virtual_layer(self, control_name="Choose Style", dropdown_value=8.0):
+        mogrt, controller, dropdown_prop, comp = _make_mogrt_with_eg_control(
+            control_name, dropdown_value
+        )
+        ev = Evaluator(mogrt)
+        # Patch _resolve_controller so it returns the mock dropdown prop
+        ev._resolve_controller = MagicMock(return_value=dropdown_prop)
+        return ev, mogrt, dropdown_prop, comp
+
+    # ------------------------------------------------------------------
+    # _VirtualProp / _VirtualLayer structure tests
+    # ------------------------------------------------------------------
+
+    def test_virtual_layer_is_created_for_known_eg_control(self):
+        """_virtual_eg_layer returns a _VirtualLayer when the name matches an EG control."""
+        from mogrt_converter.evaluator import _VirtualLayer
+        ev, _, _, _ = self._build_ev_with_virtual_layer()
+        result = ev._virtual_eg_layer("Choose Style")
+        assert isinstance(result, _VirtualLayer)
+
+    def test_virtual_layer_returns_none_for_unknown_name(self):
+        """_virtual_eg_layer returns None when no control matches the name."""
+        ev, _, _, _ = self._build_ev_with_virtual_layer()
+        assert ev._virtual_eg_layer("Nonexistent Layer") is None
+
+    def test_virtual_layer_returns_none_when_resolve_fails(self):
+        """_virtual_eg_layer returns None when the controller cannot be resolved."""
+        ev, _, _, _ = self._build_ev_with_virtual_layer()
+        ev._resolve_controller = MagicMock(return_value=None)
+        assert ev._virtual_eg_layer("Choose Style") is None
+
+    def test_virtual_layer_name_matches_control(self):
+        """The synthesised layer's .name equals the EG control's display name."""
+        from mogrt_converter.evaluator import _VirtualLayer
+        ev, _, _, _ = self._build_ev_with_virtual_layer(control_name="Pick Style")
+        layer = ev._virtual_eg_layer("Pick Style")
+        assert layer.name == "Pick Style"
+
+    # ------------------------------------------------------------------
+    # VirtualProp delegates raw value to real property
+    # ------------------------------------------------------------------
+
+    def test_virtual_prop_raw_value_reads_real_prop(self):
+        """raw() on a _VirtualProp delegates to the underlying real property."""
+        from mogrt_converter.evaluator import _VirtualProp
+        real = _make_dropdown_prop(value=3.0)
+        vp = _VirtualProp("Choose Style", real)
+        ev, _ = _make_evaluator()
+        result = ev.raw(vp, 0.0)
+        assert result == 3.0
+
+    def test_virtual_prop_raw_value_respects_override(self):
+        """raw() picks up an override stored against the REAL property's id, not the wrapper's."""
+        from mogrt_converter.evaluator import _VirtualProp
+        real = _make_dropdown_prop(value=1.0)
+        vp = _VirtualProp("Choose Style", real)
+        ev, _ = _make_evaluator()
+        # Apply an override to the real prop
+        ev.overrides[id(real)] = ("media", 5.0)
+        result = ev.raw(vp, 0.0)
+        assert result == 5.0
+
+    # ------------------------------------------------------------------
+    # Expression chain: thisComp.layer("Choose Style").effect("CS")("CS")
+    # ------------------------------------------------------------------
+
+    def test_layer_lookup_synthesises_virtual_layer(self):
+        """_js_callm for layer() falls back to a virtual EG layer when no real layer matches."""
+        import json
+        ev, mogrt, dropdown_prop, comp = self._build_ev_with_virtual_layer(dropdown_value=8.0)
+        ev._resolve_controller = MagicMock(return_value=dropdown_prop)
+        comp_ref = ev._ref(comp, "comp")
+
+        result_json = ev._js_callm(json.dumps(comp_ref), "layer", json.dumps(["Choose Style"]))
+        result = json.loads(result_json)
+        assert result["t"] == "r", "Expected a reference, not an error/value"
+        assert result["r"]["k"] == "layer"
+
+    def test_effect_chain_on_virtual_layer_returns_value(self):
+        """layer('CS').effect('CS')('CS') expression chain returns the dropdown value."""
+        import json
+        ev, mogrt, dropdown_prop, comp = self._build_ev_with_virtual_layer(dropdown_value=8.0)
+        ev._resolve_controller = MagicMock(return_value=dropdown_prop)
+        comp_ref = ev._ref(comp, "comp")
+
+        # Step 1: resolve the virtual layer
+        layer_json = ev._js_callm(json.dumps(comp_ref), "layer", json.dumps(["Choose Style"]))
+        layer_ref = json.loads(layer_json)["r"]
+
+        # Step 2: access .effect → method ref
+        eff_meth_json = ev._js_get(json.dumps(layer_ref), "effect")
+        eff_meth = json.loads(eff_meth_json)
+        assert eff_meth["t"] == "m", "Expected method ref for .effect"
+
+        # Step 3: call .effect("Choose Style") → effect group ref
+        eff_group_json = ev._js_callm(json.dumps(layer_ref), "effect", json.dumps(["Choose Style"]))
+        eff_group = json.loads(eff_group_json)
+        assert eff_group["t"] == "r", f"Expected effect group ref, got {eff_group!r}"
+        assert eff_group["r"]["k"] == "group"
+
+        # Step 4: call effect_group("Choose Style") → prop ref (AE expressions return prop refs
+        # which the JS bridge resolves to values via .value in numeric contexts)
+        param_json = ev._js_call(json.dumps(eff_group["r"]), json.dumps(["Choose Style"]))
+        param = json.loads(param_json)
+        assert param["t"] == "r", f"Expected prop ref, got {param!r}"
+        assert param["r"]["k"] == "prop"
+
+        # Step 5: read .value → the dropdown number
+        val_json = ev._js_get(json.dumps(param["r"]), "value")
+        val = json.loads(val_json)
+        assert val["t"] == "v", f"Expected value, got {val!r}"
+        assert val["v"] == 8.0
+
+    def test_full_expression_evaluates_with_virtual_layer(self):
+        """A property whose expression does thisComp.layer('CS').effect('CS')('CS') evaluates."""
+        from mogrt_converter.evaluator import _VirtualProp
+
+        ev, mogrt, dropdown_prop, comp = self._build_ev_with_virtual_layer(dropdown_value=5.0)
+        ev._resolve_controller = MagicMock(return_value=dropdown_prop)
+
+        layer = _make_layer(name="Content Layer")
+        comp.layers = []  # no real "Choose Style" layer
+        ev._comp_of_layer[id(layer)] = comp
+
+        prop = _make_prop(
+            expression='thisComp.layer("Choose Style").effect("Choose Style")("Choose Style")',
+            value=0.0,
+            parent=layer,
+        )
+        result = ev.value(prop, 0.0)
+        assert result == 5.0, f"Expected dropdown value 5.0 from virtual layer, got {result!r}"
+
+    def test_override_propagates_through_virtual_layer_expression(self):
+        """When apply_controls overrides the real prop, the expression sees the new value."""
+        from mogrt_converter.evaluator import _VirtualProp
+
+        ev, mogrt, dropdown_prop, comp = self._build_ev_with_virtual_layer(dropdown_value=1.0)
+        ev._resolve_controller = MagicMock(return_value=dropdown_prop)
+        # Simulate apply_controls having overridden the real property to value 3
+        ev.overrides[id(dropdown_prop)] = ("media", 3.0)
+
+        layer = _make_layer(name="Content Layer")
+        comp.layers = []
+        ev._comp_of_layer[id(layer)] = comp
+
+        prop = _make_prop(
+            expression='thisComp.layer("Choose Style").effect("Choose Style")("Choose Style")',
+            value=0.0,
+            parent=layer,
+        )
+        result = ev.value(prop, 0.0)
+        assert result == 3.0, f"Expected overridden value 3.0, got {result!r}"

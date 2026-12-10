@@ -30,6 +30,78 @@ def is_group(p: Any) -> bool:
     return hasattr(p, "num_properties") and not hasattr(p, "keyframes")
 
 
+class _VirtualProp:
+    """Wraps a real property under a different name for virtual control-layer expressions."""
+
+    def __init__(self, name: str, real_prop: Any) -> None:
+        self.name = name
+        self.match_name = ""
+        self._real = real_prop
+        self.expression_enabled = False
+        self.expression = None
+
+    @property
+    def keyframes(self) -> Any:
+        return self._real.keyframes
+
+    @property
+    def value(self) -> Any:
+        return self._real.value
+
+
+class _VirtualEffectGroup:
+    num_properties: int = 1
+
+    def __init__(self, name: str, real_prop: Any) -> None:
+        self.name = name
+        self.match_name = "ADBE Dropdown Control"
+        self._param = _VirtualProp(name, real_prop)
+        self.parent_property: Any = None  # set by _VirtualLayer
+
+    def __iter__(self):
+        yield self._param
+
+
+class _VirtualEffectParade:
+    name: str = "Effects"
+    match_name: str = "ADBE Effect Parade"
+    num_properties: int = 1
+
+    def __init__(self, effect: _VirtualEffectGroup) -> None:
+        self._effect = effect
+
+    def __iter__(self):
+        yield self._effect
+
+
+class _VirtualLayer:
+    """Virtual control layer synthesised from an EG control for expression access by name."""
+
+    index: int = -1
+    in_point: float = 0.0
+    out_point: float = float("inf")
+    start_time: float = 0.0
+    width: int = 0
+    height: int = 0
+    enabled: bool = True
+    parent: Any = None
+
+    def __init__(self, name: str, real_prop: Any) -> None:
+        self.name = name
+        effect = _VirtualEffectGroup(name, real_prop)
+        parade = _VirtualEffectParade(effect)
+        effect.parent_property = parade
+        self._parade = parade
+
+    def property(self, match_name: str) -> Any:
+        if match_name == "ADBE Effect Parade":
+            return self._parade
+        return None
+
+    def __iter__(self):
+        return iter([])
+
+
 def is_synthetic(p: Any) -> bool:
     """True for properties py_aep synthesized with defaults (not present in the file)."""
     tdsb = getattr(p, "_tdsb", None)
@@ -346,6 +418,21 @@ class Evaluator:
 
         return inner
 
+    def _virtual_eg_layer(self, name: str) -> Any | None:
+        """Return a virtual layer wrapping the EG control whose display name matches *name*."""
+        ctrls = self.mogrt.controllers()
+        for c in self.mogrt.controls:
+            if c.name != name:
+                continue
+            ctl = ctrls.get(c.id)
+            if ctl is None:
+                continue
+            prop = self._resolve_controller(ctl)
+            if prop is None:
+                continue
+            return _VirtualLayer(name, prop)
+        return None
+
     # ------------------------------------------------------------------ overrides
     def _resolve_controller(self, ctl: Any) -> Any | None:
         if ctl.source_layer_id is None:
@@ -410,6 +497,8 @@ class Evaluator:
     # ------------------------------------------------------------------ values
     def raw(self, prop: Any, t: float) -> Any:
         """Keyframed/static value (no expression), with Essential Graphics override."""
+        if isinstance(prop, _VirtualProp):
+            prop = prop._real
         ov = self.overrides.get(id(prop))
         if ov is not None:
             ctype, val = ov
@@ -743,6 +832,8 @@ class Evaluator:
                     layer = obj.layers[i]
             else:
                 layer = next((l for l in obj.layers if l.name == a), None)
+            if layer is None and isinstance(a, str):
+                layer = self._virtual_eg_layer(a)
             if layer is None:
                 raise ValueError(f"Ebene {a!r} nicht gefunden")
             return json.dumps({"t": "r", "r": self._ref(layer, "layer")})
