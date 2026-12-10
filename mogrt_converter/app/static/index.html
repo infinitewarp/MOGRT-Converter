@@ -130,6 +130,7 @@ input[type=range].scrub { width: 100%; accent-color: var(--accent); display: blo
 .color-row input[type=color] { width: 38px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-s); background: none; }
 .reset { margin-left: auto; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0; }
 .reset:hover { color: var(--text); }
+.media-select { flex: 1; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-s); padding: 4px 6px; color: var(--text); font: inherit; cursor: pointer; }
 .fontwarn { margin: 10px 14px 0; padding: 9px 10px; border-radius: var(--radius-s); background: rgba(224,128,106,.12); border: 1px solid rgba(224,128,106,.35); font-size: 11.5px; line-height: 1.45; }
 .fontwarn button { margin-top: 6px; }
 
@@ -1048,6 +1049,32 @@ function buildControls() {
       const n = f.querySelector('input[type=number]'), r = f.querySelector('input[type=range]'); n.value = val[0]; r.value = val[0];
       n.oninput = () => { r.value = n.value; const v = parseFloat(n.value) || 0; set([v, v]); };
       r.oninput = () => { n.value = (+r.value).toFixed(1); const v = parseFloat(r.value); set([v, v]); };
+    } else if (c.type === 'media' && c.options && c.options.length) {
+      const initVal = parseInt(String(val || 1), 10);
+      values[vkey(c)] = initVal;
+      store.set('values:' + cur.path, values);
+      // Build the select using createElement to avoid any innerHTML quote encoding issues
+      const lbl = document.createElement('label'); lbl.setAttribute('for', id);
+      const row = document.createElement('div'); row.className = 'row';
+      const sel = document.createElement('select'); sel.id = id; sel.className = 'media-select';
+      c.options.forEach((o, i) => {
+        const opt = document.createElement('option');
+        opt.value = String(i + 1);
+        opt.textContent = o;
+        if (i + 1 === initVal) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      row.appendChild(sel);
+      f.appendChild(lbl);
+      f.appendChild(row);
+      const applyVal = () => { const v = parseInt(sel.value, 10); if (!isNaN(v)) set(v); };
+      sel.addEventListener('change', applyVal);
+      sel.addEventListener('input', applyVal);
+    } else if (c.type === 'section') {
+      f.className = 'group-note';
+      const h = document.createElement('h3'); h.textContent = c.name; f.appendChild(h);
+      el.append(f);
+      continue;
     } else {
       f.innerHTML = `<label></label><div class="row" style="color:var(--muted)">${L('Reglertyp „{0}“ wird noch nicht unterstützt.', esc(c.type))}</div>`;
     }

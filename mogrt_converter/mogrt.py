@@ -54,6 +54,7 @@ class Control:
     default: Any
     min: float | None = None
     max: float | None = None
+    options: list = field(default_factory=list)
     raw: dict = field(default_factory=dict, repr=False)
 
     @property
@@ -135,6 +136,9 @@ def _parse_control(c: dict) -> Control:
         value = list(value[: c.get("dimensions", 2)])
     elif ctype == "color" and isinstance(value, list):
         value = list(value[:4])
+    options: list[str] = []
+    if ctype == "media":
+        options = [_loc_str(entry) for entry in c.get("menucontent", [])]
     return Control(
         id=c["id"],
         type=ctype,
@@ -142,6 +146,7 @@ def _parse_control(c: dict) -> Control:
         default=value,
         min=c.get("min"),
         max=c.get("max"),
+        options=options,
         raw=c,
     )
 

@@ -144,7 +144,7 @@ def _thumbnail(path: str) -> bytes:
 
 
 def _control_json(c) -> dict:
-    return {"id": c.id, "type": c.type, "name": c.name, "default": c.default, "min": c.min, "max": c.max}
+    return {"id": c.id, "type": c.type, "name": c.name, "default": c.default, "min": c.min, "max": c.max, "options": c.options}
 
 
 RENDER_POOL = None
