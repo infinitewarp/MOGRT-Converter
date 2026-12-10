@@ -1125,7 +1125,8 @@ function buildControls() {
       head.onclick = toggle;
       head.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
       const body = document.createElement('div'); body.className = 'ctrl-sec-body';
-      (Array.isArray(c.default) ? c.default : []).forEach(id => { const f = rendered.get(id); if (f) body.append(f); });
+      // UUID list is stored in reverse display order (AE stack convention: last = topmost in UI)
+      (Array.isArray(c.default) ? [...c.default].reverse() : []).forEach(id => { const f = rendered.get(id); if (f) body.append(f); });
       sec.appendChild(head); sec.appendChild(body);
       el.append(sec);
     } else {
