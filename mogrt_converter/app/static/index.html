@@ -127,6 +127,11 @@ input[type=range].scrub { width: 100%; accent-color: var(--accent); display: blo
 .group-note { padding: 12px 0 4px; }
 .group-note h3 { margin: 0 0 3px; font-size: 12px; font-weight: 600; }
 .group-note p { margin: 0; color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+.ctrl-sec-head { display: flex; align-items: center; padding: 12px 0 4px; cursor: pointer; user-select: none; }
+.ctrl-sec-head::before { content: ""; flex: none; width: 5px; height: 5px; margin: 0 7px 2px 0; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .12s; }
+.ctrl-sec.collapsed .ctrl-sec-head::before { transform: rotate(-45deg); margin-bottom: 0; }
+.ctrl-sec-head h3 { margin: 0; font-size: 12px; font-weight: 600; }
+.ctrl-sec.collapsed .ctrl-sec-body { display: none; }
 .color-row input[type=color] { width: 38px; height: 28px; padding: 0; border: 1px solid var(--line); border-radius: var(--radius-s); background: none; }
 .reset { margin-left: auto; background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 11px; padding: 0; }
 .reset:hover { color: var(--text); }
@@ -1004,6 +1009,7 @@ function hexToRgb(h) { return [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 
 function vkey(c) { return cur.controls.filter(x => x.name === c.name && x.type !== 'group').length > 1 ? c.id : c.name; }
 function buildControls() {
   const el = $('#controls'); el.innerHTML = '';
+  let sectionBody = null;
   for (const c of cur.controls) {
     const val = values[vkey(c)] !== undefined ? values[vkey(c)] : c.default;
     const f = document.createElement('div'); f.className = 'field';
@@ -1071,9 +1077,20 @@ function buildControls() {
       sel.addEventListener('change', applyVal);
       sel.addEventListener('input', applyVal);
     } else if (c.type === 'section') {
-      f.className = 'group-note';
-      const h = document.createElement('h3'); h.textContent = c.name; f.appendChild(h);
-      el.append(f);
+      const sec = document.createElement('div'); sec.className = 'ctrl-sec';
+      const key = 'csec:' + cur.path + ':' + c.name;
+      if (store.get(key, false)) sec.classList.add('collapsed');
+      const head = document.createElement('div'); head.className = 'ctrl-sec-head';
+      head.setAttribute('role', 'button'); head.setAttribute('tabindex', '0');
+      const h3 = document.createElement('h3'); h3.textContent = c.name; head.appendChild(h3);
+      const toggle = () => { store.set(key, sec.classList.toggle('collapsed')); };
+      head.onclick = toggle;
+      head.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
+      sec.appendChild(head);
+      const body = document.createElement('div'); body.className = 'ctrl-sec-body';
+      sec.appendChild(body);
+      el.append(sec);
+      sectionBody = body;
       continue;
     } else {
       f.innerHTML = `<label></label><div class="row" style="color:var(--muted)">${L('Reglertyp „{0}“ wird noch nicht unterstützt.', esc(c.type))}</div>`;
@@ -1084,7 +1101,7 @@ function buildControls() {
       rs.onclick = () => { delete values[vkey(c)]; store.set('values:' + cur.path, values); buildControls(); requestFrame(); };
       lab.style.display = 'flex'; lab.append(rs);
     }
-    el.append(f);
+    (sectionBody || el).append(f);
   }
   buildMotion();
 }
