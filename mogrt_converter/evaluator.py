@@ -120,10 +120,28 @@ def find_child(group: Any, name: str) -> Any:
 
 _PRELUDE = r"""
 var __codes = {};
+function __wrapTextDoc(v) {
+  var s = v.__txtval;
+  v.charAt = function(i) { return s.charAt(i); };
+  v.charCodeAt = function(i) { return s.charCodeAt(i); };
+  v.split = function(sep) { return s.split(sep); };
+  v.indexOf = function(c, f) { return s.indexOf(c, f); };
+  v.lastIndexOf = function(c, f) { return s.lastIndexOf(c, f); };
+  v.substring = function(a, b) { return s.substring(a, b); };
+  v.substr = function(a, b) { return s.substr(a, b); };
+  v.slice = function(a, b) { return s.slice(a, b); };
+  v.toString = function() { return s; };
+  v.valueOf = function() { return s; };
+  return v;
+}
 function __wrap(r) {
   if (r === null || r === undefined) return r;
   if (r.t === 'x') throw new Error(r.m);
-  if (r.t === 'v') return r.v;
+  if (r.t === 'v') {
+    var v = r.v;
+    if (v && typeof v === 'object' && '__txtval' in v) return __wrapTextDoc(v);
+    return v;
+  }
   if (r.t === 'r') return __proxy(r.r);
   if (r.t === 'm') return function() {
     return __wrap(JSON.parse(__callm(JSON.stringify(r.r), r.n, JSON.stringify(Array.prototype.slice.call(arguments)))));
@@ -445,9 +463,21 @@ class Evaluator:
         self._objs[id(obj)] = obj
         return {"h": id(obj), "k": kind}
 
+    @staticmethod
+    def _textdoc_style(doc: Any) -> dict:
+        return {
+            "fontSize": float(getattr(doc, "font_size", 0) or 0),
+            "font": str(getattr(doc, "font", "") or ""),
+            "fillColor": list(getattr(doc, "fill_color", [1, 1, 1, 1])),
+            "tracking": float(getattr(doc, "tracking", 0) or 0),
+            "leading": float(getattr(doc, "leading", 0) or 0),
+            "autoLeading": bool(getattr(doc, "auto_leading", True)),
+        }
+
     def _to_js(self, v: Any) -> Any:
         if isinstance(v, TextValue):
-            return v.text.replace("\r", "\r")
+            doc = v.doc
+            return {"__txtval": v.text, "length": len(v.text), "style": self._textdoc_style(doc)}
         if type(v).__name__ == "Shape":
             return {"vertices": v.vertices, "inTangents": v.in_tangents, "outTangents": v.out_tangents, "closed": v.closed}
         if hasattr(v, "tolist"):
@@ -466,8 +496,9 @@ class Evaluator:
         if isinstance(pre, TextValue):
             if isinstance(res, str):
                 return TextValue(res, pre.doc)
-            if isinstance(res, dict) and "text" in res:
-                return TextValue(str(res["text"]), pre.doc)
+            if isinstance(res, dict):
+                txt = res.get("__txtval", res.get("text", ""))
+                return TextValue(str(txt), pre.doc)
             return TextValue(str(res), pre.doc)
         if isinstance(pre, list) and isinstance(res, (int, float)):
             return [float(res)] * len(pre)
@@ -518,7 +549,7 @@ class Evaluator:
                 json.dumps(json.dumps(self._ref(layer, "layer"))),
                 json.dumps(json.dumps(self._ref(comp, "comp"))),
                 json.dumps(json.dumps(self._ref(prop, "prop"))),
-                float(comp.frame_duration),
+                float(1.0 / comp.frame_rate),
                 json.dumps(json.dumps(extra or {})),
             )
         )
@@ -544,7 +575,7 @@ class Evaluator:
                 "width": obj.width,
                 "height": obj.height,
                 "duration": obj.duration,
-                "frameDuration": obj.frame_duration,
+                "frameDuration": 1.0 / obj.frame_rate,
                 "name": obj.name,
                 "pixelAspect": obj.pixel_aspect,
                 "displayStartTime": 0,
@@ -553,7 +584,7 @@ class Evaluator:
                 return self._val(simple[name])
             return self._val(None)
         if kind == "layer":
-            if name in ("effect", "content", "mask", "sourceRectAtTime", "toComp", "fromComp", "toWorld", "fromWorld"):
+            if name in ("effect", "content", "mask", "sourceRectAtTime", "sourceTime", "toComp", "fromComp", "toWorld", "fromWorld"):
                 return json.dumps({"t": "m", "r": ref, "n": name})
             simple = {
                 "name": lambda: obj.name,
@@ -629,11 +660,17 @@ class Evaluator:
                     "tracking": lambda: doc.tracking,
                     "leading": lambda: doc.leading,
                     "length": lambda: len(v.text),
+                    "style": lambda: self._textdoc_style(doc),
                 }
                 if name in attrs:
                     return self._val(attrs[name]())
             if isinstance(v, list) and name == "length":
                 return self._val(len(v))
+            if name.isdigit():
+                if isinstance(v, list):
+                    i = int(name)
+                    return self._val(v[i] if 0 <= i < len(v) else None)
+                return self._val(None)
             return self._val(None)
         return self._val(None)
 
@@ -675,7 +712,10 @@ class Evaluator:
                 if len(params) == 1:
                     p = params[0]
             if p is not None:
-                return self._node(p, self._now)
+                if is_group(p):
+                    return self._node(p, self._now)
+                # Return a property ref so callers can use .valueAtTime() etc.
+                return json.dumps({"t": "r", "r": self._ref(p, "prop")})
         if ref.get("k") == "prop":
             return self._val(self.value(obj, self._now))
         if ref.get("k") == "layer" and args:
@@ -713,11 +753,22 @@ class Evaluator:
                 raise ValueError(f"Effekt {args[0]!r} nicht gefunden")
             return json.dumps({"t": "r", "r": self._ref(p, "group")})
         if name == "content":
-            base = obj.property("ADBE Root Vectors Group") if ref.get("k") == "layer" else obj
+            if ref.get("k") == "layer":
+                base = obj.property("ADBE Root Vectors Group")
+            elif ref.get("k") == "group" and getattr(obj, "match_name", None) == "ADBE Vector Group":
+                try:
+                    base = obj.property("ADBE Vectors Group")
+                except Exception:
+                    base = obj
+            else:
+                base = obj
             p = find_child(base, args[0])
             if p is None:
                 raise ValueError(f"Inhalt {args[0]!r} nicht gefunden")
             return self._node(p, t)
+        if name == "sourceTime":
+            tt = float(args[0]) if args else t
+            return self._val(tt - getattr(obj, "start_time", 0.0))
         if name == "mask":
             p = find_child(obj.property("ADBE Mask Parade"), args[0])
             return json.dumps({"t": "r", "r": self._ref(p, "group")}) if p else self._val(None)
