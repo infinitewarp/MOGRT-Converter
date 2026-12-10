@@ -1007,76 +1007,114 @@ function hexToRgb(h) { return [1, 3, 5].map(i => parseInt(h.substr(i, 2), 16) / 
 
 // values are keyed by control name (readable, survives template updates), by id if the name is not unique
 function vkey(c) { return cur.controls.filter(x => x.name === c.name && x.type !== 'group').length > 1 ? c.id : c.name; }
+function makeControlEl(c) {
+  const val = values[vkey(c)] !== undefined ? values[vkey(c)] : c.default;
+  const f = document.createElement('div'); f.className = 'field';
+  const id = 'c_' + c.id;
+  const set = (v) => { values[vkey(c)] = v; store.set('values:' + cur.path, values); requestFrame(); };
+  if (c.type === 'group') {
+    f.className = 'group-note'; f.innerHTML = `<h3></h3><p></p>`;
+    f.querySelector('h3').textContent = c.name; f.querySelector('p').textContent = c.default || '';
+  } else if (c.type === 'text') {
+    f.innerHTML = `<label for="${id}"></label><textarea id="${id}" rows="${Math.max(1, String(val).split('\n').length)}"></textarea>`;
+    const ta = f.querySelector('textarea'); ta.value = val;
+    ta.oninput = () => { ta.rows = Math.max(1, ta.value.split('\n').length); set(ta.value); };
+  } else if (c.type === 'slider' || c.type === 'angle') {
+    const lo = c.min ?? 0, hi = c.max ?? 100, wide = hi - lo > 1000;
+    const lbl = document.createElement('label'); lbl.setAttribute('for', id);
+    const row = document.createElement('div'); row.className = 'row';
+    const r = wide ? null : document.createElement('input');
+    if (r) { r.type = 'range'; r.min = lo; r.max = hi; r.step = 'any'; row.appendChild(r); }
+    const n = document.createElement('input'); n.type = 'number'; n.id = id; n.step = 'any';
+    row.appendChild(n); f.appendChild(lbl); f.appendChild(row);
+    n.value = val; if (r) r.value = val;
+    n.oninput = () => { if (r) r.value = n.value; set(parseFloat(n.value) || 0); };
+    if (r) r.oninput = () => { n.value = r.value; set(parseFloat(r.value)); };
+  } else if (c.type === 'checkbox') {
+    f.innerHTML = `<label class="check"><input type="checkbox" id="${id}"><span></span></label>`;
+    const cb = f.querySelector('input'); cb.checked = !!val; f.querySelector('span').textContent = c.name;
+    cb.onchange = () => set(cb.checked);
+  } else if (c.type === 'color') {
+    f.innerHTML = `<label for="${id}"></label><div class="row color-row"><input type="color" id="${id}"><span class="hex"></span></div>`;
+    const ci = f.querySelector('input'); ci.value = rgbToHex(val); f.querySelector('.hex').textContent = ci.value;
+    ci.oninput = () => { f.querySelector('.hex').textContent = ci.value; set(hexToRgb(ci.value)); };
+  } else if (c.type === 'point' || c.type === 'point3d') {
+    f.innerHTML = `<label></label>` + ['X', 'Y'].map(a => `<div class="motion-row"><span class="axis">${a}</span><input type="range" step="any"><input type="number" step="any"></div>`).join('');
+    const cur2 = [+val[0], +val[1]], size = [cur.width, cur.height];
+    const nums = f.querySelectorAll('input[type=number]'), ranges = f.querySelectorAll('input[type=range]');
+    const upd = () => set([parseFloat(nums[0].value) || 0, parseFloat(nums[1].value) || 0, ...(val.length > 2 ? [val[2]] : [])]);
+    [0, 1].forEach(i => {
+      const r = ranges[i], n = nums[i], d = +c.default[i];
+      // same range as Premiere's position: the frame plus half a frame around it (and the default)
+      r.min = Math.min(-size[i] / 2, d, cur2[i]); r.max = Math.max(size[i] * 1.5, d, cur2[i]);
+      n.value = r.value = +cur2[i].toFixed(1);
+      n.oninput = () => { r.value = n.value; upd(); };
+      r.oninput = () => { n.value = (+r.value).toFixed(1); upd(); };
+    });
+  } else if (c.type === 'scale') {
+    const lbl = document.createElement('label'); lbl.setAttribute('for', id);
+    const row = document.createElement('div'); row.className = 'row';
+    const r = document.createElement('input'); r.type = 'range'; r.min = 10; r.max = 300; r.step = 'any';
+    const n = document.createElement('input'); n.type = 'number'; n.id = id; n.step = 'any';
+    row.appendChild(r); row.appendChild(n); f.appendChild(lbl); f.appendChild(row);
+    n.value = val[0]; r.value = val[0];
+    n.oninput = () => { r.value = n.value; const v = parseFloat(n.value) || 0; set([v, v]); };
+    r.oninput = () => { n.value = (+r.value).toFixed(1); const v = parseFloat(r.value); set([v, v]); };
+  } else if (c.type === 'media' && c.options && c.options.length) {
+    const initVal = parseInt(String(val || 1), 10);
+    values[vkey(c)] = initVal;
+    store.set('values:' + cur.path, values);
+    // Build the select using createElement to avoid any innerHTML quote encoding issues
+    const lbl = document.createElement('label'); lbl.setAttribute('for', id);
+    const row = document.createElement('div'); row.className = 'row';
+    const sel = document.createElement('select'); sel.id = id; sel.className = 'media-select';
+    c.options.forEach((o, i) => {
+      const opt = document.createElement('option');
+      opt.value = String(i + 1);
+      opt.textContent = o;
+      if (i + 1 === initVal) opt.selected = true;
+      sel.appendChild(opt);
+    });
+    row.appendChild(sel);
+    f.appendChild(lbl);
+    f.appendChild(row);
+    const applyVal = () => { const v = parseInt(sel.value, 10); if (!isNaN(v)) set(v); };
+    sel.addEventListener('change', applyVal);
+    sel.addEventListener('input', applyVal);
+  } else {
+    f.innerHTML = `<label></label><div class="row" style="color:var(--muted)">${L('Reglertyp „{0}“ wird noch nicht unterstützt.', esc(c.type))}</div>`;
+  }
+  const lab = f.querySelector('label:not(.check)'); if (lab) { lab.textContent = c.name; }
+  if (c.type !== 'group' && lab) {
+    const rs = document.createElement('button'); rs.className = 'reset'; rs.textContent = L('Standard'); rs.title = L('Auf Standardwert zurücksetzen');
+    rs.onclick = () => { delete values[vkey(c)]; store.set('values:' + cur.path, values); buildControls(); requestFrame(); };
+    lab.style.display = 'flex'; lab.append(rs);
+  }
+  return f;
+}
 function buildControls() {
   const el = $('#controls'); el.innerHTML = '';
-  let sectionBody = null;
+
+  // Which controls are claimed as children of a section (by UUID).
+  // Section controls store an ordered list of child UUIDs in their value/default field.
+  const owned = new Set();
   for (const c of cur.controls) {
-    const val = values[vkey(c)] !== undefined ? values[vkey(c)] : c.default;
-    const f = document.createElement('div'); f.className = 'field';
-    const id = 'c_' + c.id;
-    const set = (v) => { values[vkey(c)] = v; store.set('values:' + cur.path, values); requestFrame(); };
-    if (c.type === 'group') {
-      f.className = 'group-note'; f.innerHTML = `<h3></h3><p></p>`;
-      f.querySelector('h3').textContent = c.name; f.querySelector('p').textContent = c.default || '';
-    } else if (c.type === 'text') {
-      f.innerHTML = `<label for="${id}"></label><textarea id="${id}" rows="${Math.max(1, String(val).split('\n').length)}"></textarea>`;
-      const ta = f.querySelector('textarea'); ta.value = val;
-      ta.oninput = () => { ta.rows = Math.max(1, ta.value.split('\n').length); set(ta.value); };
-    } else if (c.type === 'slider' || c.type === 'angle') {
-      const lo = c.min ?? 0, hi = c.max ?? 100, wide = hi - lo > 1000;
-      f.innerHTML = `<label for="${id}"></label><div class="row">${wide ? '' : `<input type="range" min="${lo}" max="${hi}" step="any">`}<input type="number" id="${id}" step="any"></div>`;
-      const n = f.querySelector('input[type=number]'), r = f.querySelector('input[type=range]');
-      n.value = val; if (r) r.value = val;
-      n.oninput = () => { if (r) r.value = n.value; set(parseFloat(n.value) || 0); };
-      if (r) r.oninput = () => { n.value = r.value; set(parseFloat(r.value)); };
-    } else if (c.type === 'checkbox') {
-      f.innerHTML = `<label class="check"><input type="checkbox" id="${id}"><span></span></label>`;
-      const cb = f.querySelector('input'); cb.checked = !!val; f.querySelector('span').textContent = c.name;
-      cb.onchange = () => set(cb.checked);
-    } else if (c.type === 'color') {
-      f.innerHTML = `<label for="${id}"></label><div class="row color-row"><input type="color" id="${id}"><span class="hex"></span></div>`;
-      const ci = f.querySelector('input'); ci.value = rgbToHex(val); f.querySelector('.hex').textContent = ci.value;
-      ci.oninput = () => { f.querySelector('.hex').textContent = ci.value; set(hexToRgb(ci.value)); };
-    } else if (c.type === 'point' || c.type === 'point3d') {
-      f.innerHTML = `<label></label>` + ['X', 'Y'].map(a => `<div class="motion-row"><span class="axis">${a}</span><input type="range" step="any"><input type="number" step="any"></div>`).join('');
-      const cur2 = [+val[0], +val[1]], size = [cur.width, cur.height];
-      const nums = f.querySelectorAll('input[type=number]'), ranges = f.querySelectorAll('input[type=range]');
-      const upd = () => set([parseFloat(nums[0].value) || 0, parseFloat(nums[1].value) || 0, ...(val.length > 2 ? [val[2]] : [])]);
-      [0, 1].forEach(i => {
-        const r = ranges[i], n = nums[i], d = +c.default[i];
-        // same range as Premiere's position: the frame plus half a frame around it (and the default)
-        r.min = Math.min(-size[i] / 2, d, cur2[i]); r.max = Math.max(size[i] * 1.5, d, cur2[i]);
-        n.value = r.value = +cur2[i].toFixed(1);
-        n.oninput = () => { r.value = n.value; upd(); };
-        r.oninput = () => { n.value = (+r.value).toFixed(1); upd(); };
-      });
-    } else if (c.type === 'scale') {
-      f.innerHTML = `<label for="${id}"></label><div class="row"><input type="range" min="10" max="300" step="any"><input type="number" id="${id}" step="any"></div>`;
-      const n = f.querySelector('input[type=number]'), r = f.querySelector('input[type=range]'); n.value = val[0]; r.value = val[0];
-      n.oninput = () => { r.value = n.value; const v = parseFloat(n.value) || 0; set([v, v]); };
-      r.oninput = () => { n.value = (+r.value).toFixed(1); const v = parseFloat(r.value); set([v, v]); };
-    } else if (c.type === 'media' && c.options && c.options.length) {
-      const initVal = parseInt(String(val || 1), 10);
-      values[vkey(c)] = initVal;
-      store.set('values:' + cur.path, values);
-      // Build the select using createElement to avoid any innerHTML quote encoding issues
-      const lbl = document.createElement('label'); lbl.setAttribute('for', id);
-      const row = document.createElement('div'); row.className = 'row';
-      const sel = document.createElement('select'); sel.id = id; sel.className = 'media-select';
-      c.options.forEach((o, i) => {
-        const opt = document.createElement('option');
-        opt.value = String(i + 1);
-        opt.textContent = o;
-        if (i + 1 === initVal) opt.selected = true;
-        sel.appendChild(opt);
-      });
-      row.appendChild(sel);
-      f.appendChild(lbl);
-      f.appendChild(row);
-      const applyVal = () => { const v = parseInt(sel.value, 10); if (!isNaN(v)) set(v); };
-      sel.addEventListener('change', applyVal);
-      sel.addEventListener('input', applyVal);
-    } else if (c.type === 'section') {
+    if (c.type === 'section') (Array.isArray(c.default) ? c.default : []).forEach(id => owned.add(id));
+  }
+
+  // Pre-render every non-section control so it can be placed either at the
+  // top level or inside a section in child-UUID order (which may differ from
+  // document order in the template file).
+  const rendered = new Map();
+  for (const c of cur.controls) {
+    if (c.type !== 'section') rendered.set(c.id, makeControlEl(c));
+  }
+
+  // Assemble: iterate in document order; sections pull their children by UUID.
+  // Controls not owned by any section appear at the top level in document order.
+  for (const c of cur.controls) {
+    if (owned.has(c.id)) continue;
+    if (c.type === 'section') {
       const sec = document.createElement('div'); sec.className = 'ctrl-sec';
       const key = 'csec:' + cur.path + ':' + c.name;
       if (store.get(key, false)) sec.classList.add('collapsed');
@@ -1086,22 +1124,13 @@ function buildControls() {
       const toggle = () => { store.set(key, sec.classList.toggle('collapsed')); };
       head.onclick = toggle;
       head.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
-      sec.appendChild(head);
       const body = document.createElement('div'); body.className = 'ctrl-sec-body';
-      sec.appendChild(body);
+      (Array.isArray(c.default) ? c.default : []).forEach(id => { const f = rendered.get(id); if (f) body.append(f); });
+      sec.appendChild(head); sec.appendChild(body);
       el.append(sec);
-      sectionBody = body;
-      continue;
     } else {
-      f.innerHTML = `<label></label><div class="row" style="color:var(--muted)">${L('Reglertyp „{0}“ wird noch nicht unterstützt.', esc(c.type))}</div>`;
+      el.append(rendered.get(c.id));
     }
-    const lab = f.querySelector('label:not(.check)'); if (lab) { lab.textContent = c.name; }
-    if (c.type !== 'group' && lab) {
-      const rs = document.createElement('button'); rs.className = 'reset'; rs.textContent = L('Standard'); rs.title = L('Auf Standardwert zurücksetzen');
-      rs.onclick = () => { delete values[vkey(c)]; store.set('values:' + cur.path, values); buildControls(); requestFrame(); };
-      lab.style.display = 'flex'; lab.append(rs);
-    }
-    (sectionBody || el).append(f);
   }
   buildMotion();
 }
