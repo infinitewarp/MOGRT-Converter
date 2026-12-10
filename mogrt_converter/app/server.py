@@ -282,6 +282,25 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         url = urlparse(self.path)
         try:
+            if url.path == "/api/upload":
+                from urllib.parse import unquote
+
+                name = Path(unquote(self.headers.get("X-Filename", "upload.mogrt"))).name
+                if not name.lower().endswith(".mogrt"):
+                    raise ValueError("nur .mogrt-Dateien")
+                n = int(self.headers.get("Content-Length") or 0)
+                if not STATE.cfg["library"]:
+                    STATE.cfg["library"].append(str(paths.default_movies_dir() / "MOGRTs"))
+                    save_config(STATE.cfg)
+                dest_dir = Path(STATE.cfg["library"][0]).expanduser()
+                dest_dir.mkdir(parents=True, exist_ok=True)
+                dest = dest_dir / name
+                dest.write_bytes(self.rfile.read(n))
+                if str(dest.resolve()) in STATE.cfg["hidden"]:
+                    STATE.cfg["hidden"].remove(str(dest.resolve()))
+                    save_config(STATE.cfg)
+                self._json({"path": str(dest)})
+                return
             body = self._body()
             if url.path == "/api/open":
                 s = STATE.session(body["path"])
@@ -413,25 +432,6 @@ class Handler(BaseHTTPRequestHandler):
                     STATE.cfg["library"] = [d for d in STATE.cfg["library"] if d != body["remove_library"]]
                 save_config(STATE.cfg)
                 self._json({"config": STATE.cfg})
-            elif url.path == "/api/upload":
-                # raw .mogrt upload (drag & drop) -> first library folder
-                from urllib.parse import unquote
-
-                name = Path(unquote(self.headers.get("X-Filename", "upload.mogrt"))).name
-                if not name.lower().endswith(".mogrt"):
-                    raise ValueError("nur .mogrt-Dateien")
-                n = int(self.headers.get("Content-Length") or 0)
-                if not STATE.cfg["library"]:
-                    STATE.cfg["library"].append(str(paths.default_movies_dir() / "MOGRTs"))
-                    save_config(STATE.cfg)
-                dest_dir = Path(STATE.cfg["library"][0]).expanduser()
-                dest_dir.mkdir(parents=True, exist_ok=True)
-                dest = dest_dir / name
-                dest.write_bytes(self.rfile.read(n))
-                if str(dest.resolve()) in STATE.cfg["hidden"]:
-                    STATE.cfg["hidden"].remove(str(dest.resolve()))
-                    save_config(STATE.cfg)
-                self._json({"path": str(dest)})
             elif url.path == "/api/reveal":
                 if body.get("path"):
                     paths.reveal(body["path"])
