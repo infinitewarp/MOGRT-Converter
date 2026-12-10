@@ -511,10 +511,10 @@ def animate(ev: Evaluator, layer: Any, layout: TextLayout, t: float, tracking_on
                 elif mn == "ADBE Text Skew":
                     st.skew += s * v
                 elif mn == "ADBE Text Fill Color":
-                    base = st.fill if st.fill is not None else list(layout.style.fill_color)
+                    base = st.fill if st.fill is not None else list(layout.style.fill_color or [0, 0, 0])
                     st.fill = [b + s * (c - b) for b, c in zip(base[:3], v[:3])]
                 elif mn == "ADBE Text Stroke Color":
-                    base = st.stroke if st.stroke is not None else list(layout.style.stroke_color)
+                    base = st.stroke if st.stroke is not None else list(layout.style.stroke_color or [0, 0, 0])
                     st.stroke = [b + s * (c - b) for b, c in zip(base[:3], v[:3])]
                 elif mn == "ADBE Text Tracking Amount":
                     st.tracking += s * v / 1000.0 * layout.glyphs[k].size
@@ -650,9 +650,9 @@ class TextRenderer:
             for op in ops:
                 paint = skia.Paint(AntiAlias=True)
                 if op == "fill":
-                    col = st.fill if st.fill is not None else doc.fill_color
+                    col = st.fill if st.fill is not None else (doc.fill_color or [0, 0, 0])
                 else:
-                    col = st.stroke if st.stroke is not None else doc.stroke_color
+                    col = st.stroke if st.stroke is not None else (doc.stroke_color or [0, 0, 0])
                     paint.setStyle(skia.Paint.kStroke_Style)
                     paint.setStrokeWidth(doc.stroke_width)
                     paint.setStrokeJoin(skia.Paint.kRound_Join)

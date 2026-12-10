@@ -468,7 +468,7 @@ class Evaluator:
         return {
             "fontSize": float(getattr(doc, "font_size", 0) or 0),
             "font": str(getattr(doc, "font", "") or ""),
-            "fillColor": list(getattr(doc, "fill_color", [1, 1, 1, 1])),
+            "fillColor": list(getattr(doc, "fill_color", None) or [0, 0, 0, 1]),
             "tracking": float(getattr(doc, "tracking", 0) or 0),
             "leading": float(getattr(doc, "leading", 0) or 0),
             "autoLeading": bool(getattr(doc, "auto_leading", True)),

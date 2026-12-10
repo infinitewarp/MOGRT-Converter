@@ -159,6 +159,56 @@ UNTER = Control("t2", "text", "Untertitel", "Delit simmit")
 FARBE = Control("c1", "color", "Farbe", [1, 0, 0, 1])
 
 
+def test_draw_uses_black_when_fill_color_is_none():
+    """text.py draw() must render black (not white) when doc.fill_color and st.fill are both None.
+
+    py_aep returns None for fill_color when the AE file has no explicit color set;
+    After Effects' default is black, not white.
+    """
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import skia
+
+    from mogrt_converter.render.text import CharState, Glyph, TextLayout, TextRenderer, font_data
+
+    fd = font_data("Montserrat-Regular")
+    skfont = skia.Font(fd.typeface, 80)
+    gid = skfont.textToGlyphs("A")[0]
+
+    doc = SimpleNamespace(
+        fill_color=None,
+        stroke_color=None,
+        apply_fill=True,
+        apply_stroke=False,
+        stroke_width=0,
+        stroke_over_fill=True,
+    )
+    glyph = Glyph(gid=gid, char="A", x=0, y=0, advance=50, line=0, word=0, index=0, font=fd, size=80)
+    state = CharState(opacity=1.0)  # st.fill is None
+    lay = TextLayout(glyphs=[glyph], lines=[(0, 1)], style=doc)
+
+    tr = TextRenderer(ev=MagicMock())
+    tr.layout = lambda layer, t: (lay, [state])
+
+    surface = skia.Surface.MakeRasterN32Premul(200, 200)
+    canvas = surface.getCanvas()
+    canvas.clear(skia.ColorWHITE)
+    canvas.translate(100, 100)
+
+    tr.draw(canvas, MagicMock(), 0.0)
+
+    # Sample near the glyph origin — should be black (or dark), not white
+    img = surface.makeImageSnapshot()
+    pixels = img.toarray()
+    # centre column of the surface, upper half where the glyph is drawn
+    centre_col = pixels[80:120, 100, :]  # BGRA
+    # At least some pixels should be dark (R < 128) — glyph rendered in black
+    assert any(int(p[2]) < 128 for p in centre_col), (
+        "Expected black glyph but pixels appear white — fill_color=None defaulted to wrong color"
+    )
+
+
 def test_mcp_rows_keep_empty_text():
     m = _fake(TITEL, UNTER, FARBE)
     rows = _rows(m, [{"values": {"Titel": "", "Untertitel": ""}}, {"values": {"Titel": "A", "Untertitel": None}}, {}])
